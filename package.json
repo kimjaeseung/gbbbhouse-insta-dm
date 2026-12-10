@@ -9,8 +9,8 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/",
-    "check": "node --check api/webhook.js && node --check api/media.js && node --check api/health.js && node --check config/messages.js && node --check lib/instagram.js && node --check lib/signature.js && node --check lib/dedupe.js && node --check lib/logger.js && node --check lib/handle-comment.js && node --check scripts/messages.mjs",
+    "test": "node --test",
+    "check": "node --check api/webhook.js && node --check api/media.js && node --check api/health.js && node --check config/messages.js && node --check lib/instagram.js && node --check lib/signature.js && node --check lib/dedupe.js && node --check lib/logger.js && node --check lib/handle-comment.js && node --check lib/handle-messaging.js && node --check scripts/messages.mjs",
     "messages": "node scripts/messages.mjs"
   }
 }

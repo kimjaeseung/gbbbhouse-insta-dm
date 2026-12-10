@@ -51,6 +51,25 @@ const RULE2_MESSAGE = [
 ].join('\n');
 
 /* ------------------------------------------------------------------ *
+ * 팔로우 확인(FOLLOW_GATE) 문구 — 버튼 DM
+ *
+ * - 댓글 → 1차 DM: "팔로우 후 버튼을 눌러 주세요" + [✅ 팔로우 했어요!] 버튼
+ * - 버튼 클릭 → 실제 팔로우 여부 확인 → 본문 DM(위 RULE_MESSAGE) 발송
+ * - 팔로우가 확인되지 않으면 RULE_MESSAGE 를 보내지 않고 재안내 버튼을 다시 보냅니다.
+ * ------------------------------------------------------------------ */
+export const FOLLOW_GATE_MESSAGES = {
+  title: '팔로우 후 버튼을 눌러 주세요! 🥰',
+  subtitle: '팔로우 확인 후 요청하신 링크·프롬프트를 바로 보내드려요.',
+  buttonTitle: '✅ 팔로우 했어요!',
+  retryTitle: '아직 팔로우가 확인되지 않았어요 ㅠ',
+  retrySubtitle: '팔로우하신 뒤 아래 버튼을 다시 눌러 주세요!',
+  retryButtonTitle: '✅ 팔로우 했어요!',
+};
+
+/** 버튼 payload 접두어. 예: FOLLOW_CHECK:rule1 */
+export const FOLLOW_CHECK_PREFIX = 'FOLLOW_CHECK:';
+
+/* ------------------------------------------------------------------ *
  * 규칙 정의
  * ------------------------------------------------------------------ */
 export const RULE_TEMPLATES = [
@@ -127,6 +146,76 @@ export function shouldSendForComment(rule, commentText) {
   return rule.keywords.some((keyword) => text.includes(keyword));
 }
 
+/**
+ * 버튼 템플릿(generic) 메시지 객체를 만듭니다.
+ * Private Reply(recipient.comment_id)와 일반 DM(recipient.id) 모두 같은 모양을 씁니다.
+ */
+export function buildFollowGateMessage(rule, { retry = false } = {}) {
+  const title = retry ? FOLLOW_GATE_MESSAGES.retryTitle : FOLLOW_GATE_MESSAGES.title;
+  const subtitle = retry ? FOLLOW_GATE_MESSAGES.retrySubtitle : FOLLOW_GATE_MESSAGES.subtitle;
+  const buttonTitle = retry
+    ? FOLLOW_GATE_MESSAGES.retryButtonTitle
+    : FOLLOW_GATE_MESSAGES.buttonTitle;
+
+  return {
+    attachment: {
+      type: 'template',
+      payload: {
+        template_type: 'generic',
+        elements: [
+          {
+            title,
+            subtitle,
+            buttons: [
+              {
+                type: 'postback',
+                title: buttonTitle,
+                payload: `${FOLLOW_CHECK_PREFIX}${rule.key}`,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+}
+
+/** true/'1'/'on'/'yes' 일 때만 참 (기본 false) */
+function isEnabledFlag(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (!raw) return false;
+  return ['true', '1', 'on', 'yes', 'y'].includes(raw);
+}
+
+/**
+ * FOLLOW_GATE — 기본 true(켜짐).
+ * 'false'/'0'/'off'/'no' 처럼 명시적으로 끌 때만 꺼집니다.
+ */
+export function isFollowGateEnabled(env = process.env) {
+  const raw = env.FOLLOW_GATE;
+  if (raw === undefined || raw === null) return true;
+  const value = String(raw).trim().toLowerCase();
+  if (!value) return true;
+  return !['false', '0', 'off', 'no', 'n'].includes(value);
+}
+
+/**
+ * STRICT_FOLLOW_CHECK — 기본 false.
+ * true 면 팔로우 여부를 API 로 확인할 수 없을 때도 본문 DM 을 보내지 않습니다.
+ * (기본값 false 에서는 확인 불가 시 본문 DM 으로 안전하게 대체 = fail-open)
+ */
+export function isStrictFollowCheck(env = process.env) {
+  return isEnabledFlag(env.STRICT_FOLLOW_CHECK);
+}
+
+/** 버튼 payload 에서 규칙 키 추출. 'FOLLOW_CHECK:rule1' → 'rule1', 아니면 null */
+export function parseFollowCheckPayload(payload) {
+  const value = String(payload ?? '').trim();
+  if (!value.startsWith(FOLLOW_CHECK_PREFIX)) return null;
+  const key = value.slice(FOLLOW_CHECK_PREFIX.length).trim();
+  return key || null;
+}
+
 /** /api/health 용 설정 진단 (비밀값은 절대 포함하지 않음) */
 export function envStatus(env = process.env) {
   const rules = resolveRules(env);
@@ -138,6 +227,8 @@ export function envStatus(env = process.env) {
     hasAppSecret: has('META_APP_SECRET'),
     hasAdminSecret: has('ADMIN_SECRET'),
     autoCommentReply: String(env.AUTO_COMMENT_REPLY ?? '').toLowerCase() === 'true',
+    followGate: isFollowGateEnabled(env),
+    strictFollowCheck: isStrictFollowCheck(env),
     apiBase: String(env.IG_API_BASE ?? 'https://graph.instagram.com').trim(),
     apiVersion: String(env.IG_API_VERSION ?? 'v21.0').trim(),
     rules: rules.map((rule) => ({

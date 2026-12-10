@@ -4,6 +4,10 @@
 
 - **GitHub + Vercel 무료(Hobby)** 만으로 동작합니다. 서버·DB·유료 구독 없음.
 - 게시물마다 **다른 DM 문구**를 보냅니다. (현재 2개 게시물, 규칙 1·2)
+- **팔로우 확인 후 발송(기본 켜짐, `FOLLOW_GATE`)**: 댓글에는 바로 본문을 보내지 않고
+  **[✅ 팔로우 했어요!]** 버튼이 담긴 1차 DM 을 먼저 보냅니다. 버튼을 누르면
+  실제 팔로우 여부(`is_user_follow_business`)를 확인하고 본문(링크·프롬프트)을 보냅니다.
+  끄려면 Vercel 환경변수 `FOLLOW_GATE=false` 만 넣으면 기존 동작(즉시 발송)으로 돌아갑니다.
 - DM 문구는 `config/messages.js` 한 파일에서 관리합니다.
 - 외부 패키지 0개 — Node.js 내장 `crypto` 와 표준 `fetch` 만 씁니다. 빌드 실패 요인이 거의 없습니다.
 
@@ -15,17 +19,29 @@
 [팔로워] 게시물에 댓글 "링크 주세요!"
     │  (보통 몇 초 이내)
     ▼
-[Meta Webhook]  ──POST──▶  https://<도메인>/api/webhook
+[Meta Webhook]  ──POST──▶  https://<도메인>/api/webhook   (entry[].changes[] field=comments)
     │  ① 서명 검증(x-hub-signature-256)
     │  ② 내 계정이 단 댓글이면 무시 (무한 루프 방지)
     │  ③ 댓글이 달린 게시물 ID로 규칙(rule1 / rule2) 찾기
     │  ④ (선택) TRIGGER_KEYWORDS_x 키워드 조건 확인
     │  ⑤ 같은 댓글로 이미 보냈으면 건너뛰기
     ▼
-[Instagram Graph API]  ──POST /me/messages──▶  Private Reply
+[Instagram Graph API]  ──POST /me/messages (recipient.comment_id)──▶  1차 DM
     ▼
-[팔로워] 인스타 DM으로 안내 링크 수신
+[팔로워]  "팔로우 후 버튼을 눌러 주세요! 🥰"  +  [✅ 팔로우 했어요!]
+    │  버튼 클릭 → Meta 가 entry[].messaging[] postback 으로 전달
+    ▼
+[Meta Webhook]  ──POST──▶  https://<도메인>/api/webhook   (entry[].messaging[])
+    │  ⑥ payload FOLLOW_CHECK:rule1 / rule2 확인
+    ▼
+[Instagram Graph API]  ──GET /<IGSID>?fields=is_user_follow_business
+    ├─ true   →  ──POST /me/messages (recipient.id)──▶  본문 DM (링크·프롬프트) 도착 ✅
+    └─ false  →  본문 없이 "아직 팔로우가 확인되지 않았어요 ㅠ" + 버튼 재발송
+                 (API 가 필드를 지원하지 않거나(400·403) 오류면 본문 DM 으로 대체 = fail-open)
 ```
+
+> `FOLLOW_GATE=false` 로 끄면 ①~⑤ 뒤에 바로 본문 DM 이 나갑니다(기존 동작).
+> 댓글·버튼 클릭 모두 같은 `/api/webhook` 하나로 들어옵니다.
 
 | 규칙 | 대상 게시물 | 문구 |
 | --- | --- | --- |
@@ -127,6 +143,8 @@ https://graph.instagram.com/v21.0/me?fields=id,username&access_token=<IG_ACCESS_
 | `TRIGGER_KEYWORDS_2` | 선택 | 2번 게시글용 키워드 조건 |
 | `AUTO_COMMENT_REPLY` | 선택 | `true` 면 DM 과 함께 **공개 대댓글**도 남김 (기본 `false`) |
 | `AUTO_COMMENT_REPLY_TEXT` | 선택 | 공개 대댓글 문구 (비우면 기본 문구) |
+| `FOLLOW_GATE` | 선택 | **기본 `true`(켜짐)**. 댓글에 본문 대신 [✅ 팔로우 했어요!] 버튼 DM 을 먼저 보내고, 버튼을 누르면 팔로우 확인 후 본문을 보냅니다. `false` 면 기존처럼 즉시 본문 발송 |
+| `STRICT_FOLLOW_CHECK` | 선택 | **기본 `false`**. `true` 면 팔로우 확인 API 가 미지원(400·403)·오류일 때도 본문을 보내지 않고 재안내만 합니다 |
 | `IG_SELF_USERNAMES` | 선택 | 무한 루프 방지용 내 계정 목록. 기본 `gbbbhouse` |
 | `IG_API_BASE` | 선택 | 기본 `https://graph.instagram.com` |
 | `IG_API_VERSION` | 선택 | 기본 `v21.0` |
@@ -182,7 +200,16 @@ https://graph.instagram.com/v21.0/me?fields=id,username&access_token=<IG_ACCESS_
 2. **Callback URL**: `https://<도메인>/api/webhook`
 3. **Verify token**: Vercel 의 `META_VERIFY_TOKEN` 과 **완전히 같은 값**
 4. **Verify and save** → 성공하면 목록에 URL 이 추가됩니다.
-5. 구독 필드에서 **`comments`** 를 체크합니다. (Instagram 오브젝트)
+5. 구독 필드에서 아래 **세 개를 모두 체크**합니다. (Instagram 오브젝트)
+
+   | 필드 | 용도 |
+   | --- | --- |
+   | `comments` | 댓글 → 1차 DM(팔로우 확인 버튼) |
+   | `messages` | 버튼 클릭·빠른 답장 이벤트 수신 (`entry[].messaging[]`) |
+   | `messaging_postbacks` | postback 버튼 클릭 (Meta 화면에 보이면 함께 체크) |
+
+> `messages` 를 빠뜨리면 버튼을 눌러도 아무 일도 일어나지 않습니다(로그도 남지 않음).
+> `/api/health` 의 `webhook.subscriptions` 에서 구독해야 할 필드 목록을 확인할 수 있습니다.
 
 이때 Meta 는 `GET /api/webhook?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…` 를 호출하고,
 서버는 받은 `hub.challenge` 를 **그대로** 200 으로 돌려줍니다. 검증에 실패하면 403 이 나옵니다.
@@ -198,15 +225,24 @@ https://graph.instagram.com/v21.0/me?fields=id,username&access_token=<IG_ACCESS_
 ## 8. 동작 확인
 
 1. 다른 계정(지인 계정 또는 테스트 계정)으로 해당 게시물에 댓글을 답니다 — 예: `링크 주세요`
-2. 몇 초 안에 DM 이 도착하는지 확인합니다.
-3. Vercel → 프로젝트 → **Logs** 에서 아래 로그를 확인합니다.
+2. 몇 초 안에 **"팔로우 후 버튼을 눌러 주세요!"** DM 과 **[✅ 팔로우 했어요!]** 버튼이 도착합니다.
+3. 그 계정으로 @gbbbhouse 를 **팔로우한 뒤** 버튼을 누릅니다 → 본문(링크·프롬프트) DM 이 도착합니다.
+   - 팔로우하지 않은 상태에서 누르면 본문 대신 **"아직 팔로우가 확인되지 않았어요 ㅠ"** + 버튼이 다시 옵니다(정상 동작).
+4. Vercel → 프로젝트 → **Logs** 에서 아래 로그를 확인합니다.
 
 ```
-{"level":"info","event":"dm_sent","rule":"rule1","commentId":"***0099",...}
-{"level":"info","event":"webhook_processed","comments":1,"sent":1,"failed":0,"skipped":0,"ms":312}
+{"level":"info","event":"follow_gate_sent","rule":"rule1","commentId":"***0099",...}
+{"level":"info","event":"follow_check_passed","rule":"rule1","senderId":"***0001",...}
+{"level":"info","event":"follow_check_retry_sent","rule":"rule1","reason":"not_following",...}
+{"level":"warn","event":"follow_check_unavailable","rule":"rule1","reason":"unsupported",...}
+{"level":"info","event":"webhook_processed","comments":1,"sent":1,"messaging":1,"messagingSent":1,...}
 ```
 
-4. DM 이 오지 않으면 로그의 `event` 값을 보고 아래 표에서 원인을 찾습니다.
+5. DM 이 오지 않으면 로그의 `event` 값을 보고 아래 표에서 원인을 찾습니다.
+
+> **API 가 팔로우 여부를 지원하지 않는 경우**: `follow_check_unavailable` 경고가 남고
+> 버튼을 누른 사람에게는 본문 DM 이 그대로 발송됩니다(fail-open, 기본값).
+> 본문도 팔로우한 사람에게만 보내려면 `STRICT_FOLLOW_CHECK=true` 로 바꾸세요.
 
 > **개발 모드 제한**: 앱이 개발 모드일 때는 앱 역할(Admin/Developer/**Tester**)로 등록된 계정의
 > 댓글에만 Webhook 이 옵니다. 실제 팔로워에게 동작하려면 10단계(App Review)가 필요합니다.
@@ -218,6 +254,9 @@ https://graph.instagram.com/v21.0/me?fields=id,username&access_token=<IG_ACCESS_
 ### DM 문구 바꾸기
 `config/messages.js` 의 `RULE1_MESSAGE`, `RULE2_MESSAGE` 를 고치고 `git push` 하면 Vercel 이 자동 재배포합니다.
 줄바꿈·이모지·URL 은 그대로 DM 에 나갑니다.
+
+팔로우 확인 버튼 DM 문구는 같은 파일의 `FOLLOW_GATE_MESSAGES` 에서 바꿉니다.
+(인스타 템플릿 제한: 제목·부제 80자, 버튼 제목 20자 — 테스트가 검사합니다)
 
 ```bash
 npm run messages   # 두 게시물의 DM 문구를 눈으로 확인 (길이도 함께 표시)
@@ -300,6 +339,10 @@ Vercel 환경변수 `TRIGGER_KEYWORDS_1=링크,정보` 처럼 쉼표로 넣으�
 | `dm_failed` `code 190` | 토큰 만료 | 11장 갱신 절차 |
 | `dm_failed` "outside of allowed window" | 댓글 작성 후 **7일** 경과 | 최근 댓글로 테스트 |
 | `code 4` / `613` (rate limit) | 짧은 시간에 호출 과다 | 잠시 후 재시도. 대량 이벤트는 자동 재전송을 기다리면 됨 |
+| 버튼을 눌러도 반응이 없고 `messaging` 로그도 없음 | Webhook 에서 `messages` 미구독 | 7단계에서 `messages`(및 `messaging_postbacks`) 체크 |
+| `follow_check_retry_sent` (`reason: not_following`) | 그 계정이 아직 @gbbbhouse 를 팔로우하지 않음 | 정상 동작. 팔로우 후 버튼을 다시 누르면 됨 |
+| `follow_check_unavailable` | `is_user_follow_business` 미지원(400) 또는 권한 부족(403) | 기본은 본문 DM 으로 대체(fail-open). 팔로우한 사람에게만 보내려면 `STRICT_FOLLOW_CHECK=true` |
+| `follow_dm_failed` `code 551` / "user unavailable" | 24시간 메시지 창 밖이거나 상대가 DM 을 받지 않음 | 버튼을 누른 직후에는 가능. 상대 DM 설정 확인 |
 | `/api/media` 401 | `token` 값 오타 | `ADMIN_SECRET` 값 그대로 넣기 |
 | `/api/media` 502 `GRAPH_API_ERROR` | 토큰/권한 문제 | 응답의 `detail.code` 확인 |
 | DM 이 안 오고 로그도 없음 | Webhook 미등록 / `comments` 미구독 / 개발 모드 | 7단계 재확인, Tester 계정 사용 |
@@ -310,21 +353,24 @@ Vercel 환경변수 `TRIGGER_KEYWORDS_1=링크,정보` 처럼 쉼표로 넣으�
 
 ```
 api/
-  webhook.js     Meta Webhook 수신 (GET 검증 · POST 댓글 처리 · 서명 검증 · DM 발송)
+  webhook.js     Meta Webhook 수신 (GET 검증 · POST 댓글/messaging 처리 · 서명 검증)
   media.js       GET /api/media — 내 게시물 목록으로 MEDIA_ID 확인 (ADMIN_SECRET 보호)
-  health.js      GET /api/health — 배포·환경변수 점검표
+  health.js      GET /api/health — 배포·환경변수 점검표 + 구독 필드 안내
 config/
-  messages.js    게시글별 DM 문구와 규칙 (여기만 고치면 문구가 바뀝니다)
+  messages.js    게시글별 DM 문구·규칙·팔로우 버튼 문구 (여기만 고치면 문구가 바뀝니다)
 lib/
-  handle-comment.js 댓글 1건 처리 (자기 댓글 무시 → 규칙 매칭 → 키워드 → 중복 → DM)
-  instagram.js   Instagram Graph API 호출 (Private Reply · 대댓글 · 게시물 목록)
+  handle-comment.js   댓글 1건 처리 (자기 댓글 무시 → 규칙 매칭 → 키워드 → 중복 → 버튼/본문 DM)
+  handle-messaging.js 버튼 클릭 1건 처리 (FOLLOW_CHECK → 팔로우 여부 → 본문 DM / 재안내 / fallback)
+  instagram.js   Instagram Graph API 호출 (Private Reply · DM · 팔로우 확인 · 대댓글 · 게시물 목록)
   signature.js   x-hub-signature-256 HMAC-SHA256 검증
-  dedupe.js      같은 댓글 중복 발송 방지 (10분)
+  dedupe.js      같은 댓글·같은 클릭 중복 처리 방지 (10분)
   logger.js      Vercel 로그용 JSON 로거 (ID 마스킹)
 scripts/
   messages.mjs   DM 문구 미리보기 (npm run messages)
 test/
-  webhook.test.js  서명·검증·규칙 매칭·키워드·중복·오류 처리
+  webhook.test.js     서명·검증·규칙 매칭·키워드·중복·오류 처리
+  follow-gate.test.js FOLLOW_GATE 1차 버튼 · 팔로우 O/X · API 미지원 fallback
+  smoke.test.js       실제 HTTP 서버로 댓글→버튼→본문 DM 전체 흐름
   media.test.js    /api/media 인증과 응답
   config.test.js   DM 문구 정확성·길이 검사
   health.test.js   점검표·비밀값 비노출·Vercel export 규칙
@@ -338,7 +384,7 @@ Node.js 18 이상이면 바로 돌아갑니다. (외부 패키지 설치 불필�
 
 ```bash
 npm run check      # 모든 .js 문법 검사
-npm test           # 44개 단위 테스트
+npm test           # 74개 테스트 (단위 + HTTP 스모크)
 npm run messages   # DM 문구 미리보기
 ```
 
@@ -346,5 +392,6 @@ npm run messages   # DM 문구 미리보기
 
 - Instagram Platform — Webhooks: <https://developers.facebook.com/docs/instagram-platform/webhooks>
 - Private Replies (댓글에 DM 보내기): <https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/messaging#private-replies>
+- Instagram Messaging — 버튼 템플릿·postback: <https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/messaging>
 - Instagram API with Instagram Login: <https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login>
 - Vercel Functions (Node.js): <https://vercel.com/docs/functions/runtimes/node-js>

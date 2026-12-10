@@ -27,6 +27,10 @@ test('GET /api/health: 설정 상태를 비밀값 없이 돌려준다', async ()
   assert.equal(body.checklist.allGreen, true);
   assert.deepEqual(body.checklist.missing, []);
   assert.equal(body.instagram.endpoint, 'https://graph.instagram.com/v21.0/me/messages');
+  assert.deepEqual(body.webhook.subscriptions, ['comments', 'messages', 'messaging_postbacks']);
+  assert.equal(body.webhook.followGate, true);
+  assert.equal(body.config.followGate, true);
+  assert.equal(body.config.strictFollowCheck, false);
 
   // 어떤 비밀값도 응답에 나오면 안 된다
   for (const secret of ['super-secret-token', 'app-secret', 'admin-secret', 'verify-token']) {
@@ -42,6 +46,16 @@ test('GET /api/health: 빠진 환경변수를 알려 준다', async () => {
   assert.ok(body.checklist.missing.some((item) => item.startsWith('IG_ACCESS_TOKEN')));
   assert.ok(body.checklist.missing.some((item) => item.startsWith('MEDIA_ID_1')));
   assert.ok(body.checklist.missing.some((item) => item.startsWith('MEDIA_ID_2')));
+});
+
+test('GET /api/health: FOLLOW_GATE=false 면 꺼진 상태로 보여 준다', async () => {
+  const response = await GET(new Request('https://example.com/api/health'), {
+    env: { FOLLOW_GATE: 'false' },
+  });
+  const body = await response.json();
+
+  assert.equal(body.config.followGate, false);
+  assert.equal(body.webhook.followGate, false);
 });
 
 test('api/*.js 는 HTTP 메서드 핸들러만 export 한다 (Vercel 규칙)', () => {

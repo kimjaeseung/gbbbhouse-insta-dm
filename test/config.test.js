@@ -8,6 +8,8 @@ import {
   shouldSendForComment,
   parseList,
   envStatus,
+  FOLLOW_GATE_MESSAGES,
+  FOLLOW_CHECK_PREFIX,
 } from '../config/messages.js';
 
 const rule1 = RULE_TEMPLATES[0].message;
@@ -116,4 +118,30 @@ test('envStatus: 비밀값 없이 설정 여부만 노출한다', () => {
   assert.equal(status.rules[0].mediaIdSet, true);
   assert.equal(status.rules[1].mediaIdSet, false);
   assert.ok(!JSON.stringify(status).includes('secret-token'), '토큰 값은 출력하지 않는다');
+});
+
+test('envStatus: FOLLOW_GATE(기본 true)·STRICT_FOLLOW_CHECK(기본 false) 를 알려 준다', () => {
+  const defaults = envStatus({});
+  assert.equal(defaults.followGate, true);
+  assert.equal(defaults.strictFollowCheck, false);
+
+  const off = envStatus({ FOLLOW_GATE: 'false', STRICT_FOLLOW_CHECK: 'true' });
+  assert.equal(off.followGate, false);
+  assert.equal(off.strictFollowCheck, true);
+});
+
+test('팔로우 확인 문구는 인스타 템플릿 제한 안에 있다', () => {
+  for (const value of [
+    FOLLOW_GATE_MESSAGES.title,
+    FOLLOW_GATE_MESSAGES.subtitle,
+    FOLLOW_GATE_MESSAGES.retryTitle,
+    FOLLOW_GATE_MESSAGES.retrySubtitle,
+  ]) {
+    assert.ok(value.trim().length > 0);
+    assert.ok([...value].length <= 80, `80자 초과: ${value}`);
+  }
+  for (const value of [FOLLOW_GATE_MESSAGES.buttonTitle, FOLLOW_GATE_MESSAGES.retryButtonTitle]) {
+    assert.ok([...value].length <= 20, `버튼 제목 20자 제한: ${value}`);
+  }
+  assert.equal(FOLLOW_CHECK_PREFIX, 'FOLLOW_CHECK:');
 });

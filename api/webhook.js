@@ -2,7 +2,10 @@
  * Meta(Instagram) Webhook 수신 엔드포인트
  *
  * GET  : Meta 가 Webhook URL 을 등록할 때 보내는 검증 요청(hub.challenge)에 응답
- * POST : 새 댓글 이벤트를 받아 게시글별 규칙에 맞으면 DM(Private Reply) 발송
+ * POST : 두 종류의 이벤트를 처리합니다.
+ *        ① entry[].changes[] field='comments'  → 댓글에 1차 DM(팔로우 확인 버튼 / 또는 본문)
+ *        ② entry[].messaging[] postback·quick_reply payload='FOLLOW_CHECK:ruleN'
+ *           → 실제 팔로우 확인 후 본문 DM 발송 (lib/handle-messaging.js)
  *
  * Vercel 의 Node.js 런타임은 Web 표준 핸들러(GET/POST)를 지원하고,
  * 이때 request.text() 로 "가공되지 않은 원문 본문"을 읽을 수 있어
@@ -11,6 +14,7 @@
 import { resolveRules } from '../config/messages.js';
 import { verifySignature } from '../lib/signature.js';
 import { handleComment } from '../lib/handle-comment.js';
+import { handleMessaging } from '../lib/handle-messaging.js';
 import { log } from '../lib/logger.js';
 
 /* ------------------------------------------------------------------ *
@@ -42,7 +46,7 @@ export async function GET(request, context = {}) {
 }
 
 /* ------------------------------------------------------------------ *
- * POST — 댓글 이벤트 처리
+ * POST — 댓글 · DM(messaging) 이벤트 처리
  * ------------------------------------------------------------------ */
 export async function POST(request, context = {}) {
   const env = context?.env ?? process.env;
@@ -69,31 +73,58 @@ export async function POST(request, context = {}) {
 
   const rules = resolveRules(env);
   const results = [];
+  const messagingResults = [];
   const entries = Array.isArray(payload?.entry) ? payload.entry : [];
 
   for (const entry of entries) {
     const changes = Array.isArray(entry?.changes) ? entry.changes : [];
     for (const change of changes) {
-      // 이 Webhook 은 comments 필드만 구독합니다. 다른 필드는 조용히 건너뜁니다.
+      // changes[] 는 comments 필드만 구독합니다. 다른 필드는 조용히 건너뜁니다.
       if (String(change?.field ?? '') !== 'comments') continue;
       results.push(await handleComment(change?.value ?? {}, { rules, env, fetchImpl }));
+    }
+
+    // DM(버튼 클릭·빠른 답장) 이벤트. Meta 는 이벤트를 entry.messaging[] 로 보냅니다.
+    const messaging = Array.isArray(entry?.messaging) ? entry.messaging : [];
+    for (const event of messaging) {
+      messagingResults.push(await handleMessaging(event, { rules, env, fetchImpl }));
     }
   }
 
   const sent = results.filter((r) => r.status === 'sent').length;
-  const failed = results.filter((r) => r.status === 'error').length;
+  const failed =
+    results.filter((r) => r.status === 'error').length +
+    messagingResults.filter((r) => r.status === 'error').length;
+  const messagingSent = messagingResults.filter((r) => r.status === 'sent').length;
+  const followGateRetry = messagingResults.filter((r) => r.status === 'retry_sent').length;
 
   log('info', 'webhook_processed', {
     comments: results.length,
     sent,
     failed,
     skipped: results.filter((r) => r.status === 'skipped').length,
+    messaging: messagingResults.length,
+    messagingSent,
+    followGateRetry,
     ms: Date.now() - startedAt,
   });
 
   // Meta 는 2xx 가 아니면 같은 이벤트를 다시 보냅니다.
   // 발송 실패는 로그와 응답 본문으로 남기고 200 을 돌려 재전송 폭주를 막습니다.
-  return json({ ok: true, comments: results.length, sent, failed, results }, 200);
+  return json(
+    {
+      ok: true,
+      comments: results.length,
+      sent,
+      failed,
+      messaging: messagingResults.length,
+      messagingSent,
+      followGateRetry,
+      results,
+      messagingResults,
+    },
+    200,
+  );
 }
 
 /* ------------------------------------------------------------------ *

@@ -24,6 +24,9 @@ function makeEnv(overrides = {}) {
     MEDIA_ID_1: MEDIA_1,
     MEDIA_ID_2: MEDIA_2,
     ADMIN_SECRET: 'test-admin-secret',
+    // 아래 테스트들은 "댓글 → 본문 DM 즉시 발송"(기존 동작)을 검증하므로
+    // 팔로우 게이트를 명시적으로 끕니다. (기본값은 true — follow-gate.test.js 참고)
+    FOLLOW_GATE: 'false',
     ...overrides,
   };
 }

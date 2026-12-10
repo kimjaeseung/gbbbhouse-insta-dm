@@ -5,7 +5,10 @@
 import { envStatus } from '../config/messages.js';
 import { resolveEndpoint } from '../lib/instagram.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
+
+/** Meta Webhook 등록 화면에서 반드시 체크해야 하는 구독 필드 */
+const WEBHOOK_SUBSCRIPTIONS = ['comments', 'messages', 'messaging_postbacks'];
 
 export async function GET(request, context = {}) {
   const env = context?.env ?? process.env;
@@ -22,6 +25,15 @@ export async function GET(request, context = {}) {
           webhook: '/api/webhook (Meta Webhook URL 로 등록)',
           media: '/api/media?token=<ADMIN_SECRET>',
           health: '/api/health',
+        },
+        webhook: {
+          // Meta 앱 대시보드 → Webhooks 에서 아래 필드들을 모두 구독해야 합니다.
+          //   comments            : 댓글 → 1차 DM(팔로우 확인 버튼)
+          //   messages            : 버튼 클릭·빠른 답장 이벤트 수신
+          //   messaging_postbacks : postback 버튼 클릭 (messages 와 함께 구독 권장)
+          subscriptions: WEBHOOK_SUBSCRIPTIONS,
+          followGate: config.followGate,
+          strictFollowCheck: config.strictFollowCheck,
         },
         instagram: {
           endpoint: resolveEndpoint('/me/messages', env),
@@ -57,6 +69,9 @@ function buildChecklist(config) {
   return {
     allGreen: missing.length === 0,
     missing,
-    next: missing.length === 0 ? '모두 설정되었습니다. 게시물에 테스트 댓글을 달아 보세요.' : `${missing.join(', ')} 를 설정하고 Redeploy 하세요.`,
+    next:
+      missing.length === 0
+        ? `모두 설정되었습니다. Meta Webhook 에서 ${WEBHOOK_SUBSCRIPTIONS.join(', ')} 필드를 구독했는지 확인하고 게시물에 테스트 댓글을 달아 보세요.`
+        : `${missing.join(', ')} 를 설정하고 Redeploy 하세요.`,
   };
 }
