@@ -1,6 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/", "destination": "/api/health" }
-  ]
+    {
+      "source": "/",
+      "destination": "/api/health"
+    }
+  ],
+  "functions": {
+    "api/backfill.js": {
+      "maxDuration": 60
+    }
+  }
 }
