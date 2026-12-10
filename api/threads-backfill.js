@@ -82,6 +82,7 @@ async function run(request, context = {}) {
   }
 
   const dryRun = isTruthy(url.searchParams.get('dryRun'));
+  const maxPages = Math.min(toPositiveInt(url.searchParams.get('maxPages'), MAX_PAGES), MAX_PAGES);
   const mediaParam = url.searchParams.get('media') ?? env.THREADS_MEDIA_ID ?? DEFAULT_THREADS_MEDIA_ID;
   const mediaIds = String(mediaParam)
     .split(',')
@@ -113,7 +114,7 @@ async function run(request, context = {}) {
     let after = undefined;
     let page = 0;
 
-    while (page < MAX_PAGES) {
+    while (page < maxPages) {
       if (Date.now() >= deadline) {
         totals.pending += 1;
         break;
@@ -135,6 +136,7 @@ async function run(request, context = {}) {
       }
 
       const items = Array.isArray(resp?.data) ? resp.data : [];
+      const candidates = [];
       for (const item of items) {
         totals.replies += 1;
         const replyId = String(item?.id ?? '');
@@ -151,22 +153,46 @@ async function run(request, context = {}) {
           totals.pending += 1;
           continue;
         }
+        candidates.push({ item, replyId, username });
+      }
 
-        let alreadyReplied = false;
-        try {
-          alreadyReplied = await hasSelfReply({
-            replyId,
-            selfUsernames,
-            token: threadsToken,
-            fetchImpl,
-          });
-        } catch (error) {
-          log('warn', 'threads_has_self_reply_failed', { replyId: maskId(replyId), error: error?.message });
+      // Check hasSelfReply in parallel batches of 10 to avoid sequential latency timeouts
+      const BATCH_SIZE = 10;
+      const checked = [];
+      for (let i = 0; i < candidates.length; i += BATCH_SIZE) {
+        if (Date.now() >= deadline) {
+          totals.pending += candidates.length - i;
+          break;
         }
+        const batch = candidates.slice(i, i + BATCH_SIZE);
+        const batchResults = await Promise.all(
+          batch.map(async (c) => {
+            let alreadyReplied = false;
+            try {
+              alreadyReplied = await hasSelfReply({
+                replyId: c.replyId,
+                selfUsernames,
+                token: threadsToken,
+                fetchImpl,
+              });
+            } catch (error) {
+              log('warn', 'threads_has_self_reply_failed', { replyId: maskId(c.replyId), error: error?.message });
+            }
+            return { ...c, alreadyReplied };
+          }),
+        );
+        checked.push(...batchResults);
+      }
 
+      for (const { item, replyId, username, alreadyReplied } of checked) {
         if (alreadyReplied) {
           totals.skipped += 1;
           results.push({ replyId, username, status: 'skipped', reason: 'already_replied' });
+          continue;
+        }
+
+        if (Date.now() >= deadline || (maxSend > 0 && totals.sent >= maxSend)) {
+          totals.pending += 1;
           continue;
         }
 
