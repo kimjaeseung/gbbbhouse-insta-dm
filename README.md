@@ -249,6 +249,36 @@ https://graph.instagram.com/v21.0/me?fields=id,username&access_token=<IG_ACCESS_
 
 ---
 
+## 8-1. 기존에 달린 댓글에 한 번에 보내기 (`/api/backfill`)
+
+설정 전에 달렸던 댓글에도 똑같은 DM 을 보내고 싶을 때 쓰는 백필 엔드포인트입니다.
+Webhook 과 **같은 `handleComment` 로직**을 재사용하므로, `FOLLOW_GATE=true` 면 버튼 DM 이 나갑니다.
+
+```bash
+# 1) 먼저 dryRun 으로 대상만 확인 (발송 없음)
+curl -H "x-admin-secret: $ADMIN_SECRET" "https://gbbbhouse-insta-dm.vercel.app/api/backfill?dryRun=1"
+
+# 2) 실제 발송
+curl -X POST -H "x-admin-secret: $ADMIN_SECRET" "https://gbbbhouse-insta-dm.vercel.app/api/backfill"
+```
+
+| 파라미터 | 설명 |
+| --- | --- |
+| `dryRun=1` | 발송하지 않고 대상 댓글 목록만 반환 |
+| `media=rule1` | 한 게시물만 처리 (`rule2` 또는 게시물 ID 도 가능) |
+| `maxSend=10` | 이번 실행에서 최대 몇 건까지 보낼지 |
+| `budget=45000` | 발송 시간 예산(ms). 넘으면 남은 댓글은 `pending` 으로 보고 |
+| `probe=1` | 토큰 계정·권한(`/me/permissions`)만 GET 으로 점검 |
+
+응답에는 게시물별 집계(`media[]`)와 건별 결과(`results[]`)가 담기고,
+각 댓글은 `sent` / `skipped`(내 댓글·중복 등) / `failed` / `pending` 중 하나가 됩니다.
+한 건이 실패해도 전체가 멈추지 않습니다.
+
+> Private Reply 는 **댓글 1건당 1회**만 가능하므로, 이미 보낸 댓글은 다시 실행해도 중복 발송되지 않습니다.
+> 댓글 작성 후 **7일**이 지난 건은 Meta 가 거절합니다(`outside of allowed window`).
+
+---
+
 ## 9. 문구·규칙 바꾸기
 
 ### DM 문구 바꾸기
@@ -336,6 +366,7 @@ Vercel 환경변수 `TRIGGER_KEYWORDS_1=링크,정보` 처럼 쉼표로 넣으�
 | `duplicate` | Meta 가 같은 이벤트를 재전송 | 정상 동작 (무시) |
 | `dm_failed` `code 100` / `subcode 33` | comment_id 무효, 또는 그 댓글에 이미 답장함 | 댓글 1건당 DM 은 **1회**만 가능. 새 댓글로 테스트 |
 | `dm_failed` `code 10` / `200` | 권한 부족 | `instagram_business_manage_messages` 포함해 토큰 재발급 |
+| `dm_failed` `code 100` "Object with ID 'me' does not exist … does not support this operation" | `graph.facebook.com` 에서 `POST /me/messages` 가 풀리지 않음 (권한 문제 아님) | 코드가 자동으로 `POST /{IG_USER_ID}/messages` 로 재시도합니다. 계속 실패하면 `IG_USER_ID` 값 확인 |
 | `dm_failed` `code 190` | 토큰 만료 | 11장 갱신 절차 |
 | `dm_failed` "outside of allowed window" | 댓글 작성 후 **7일** 경과 | 최근 댓글로 테스트 |
 | `code 4` / `613` (rate limit) | 짧은 시간에 호출 과다 | 잠시 후 재시도. 대량 이벤트는 자동 재전송을 기다리면 됨 |
@@ -355,6 +386,7 @@ Vercel 환경변수 `TRIGGER_KEYWORDS_1=링크,정보` 처럼 쉼표로 넣으�
 api/
   webhook.js     Meta Webhook 수신 (GET 검증 · POST 댓글/messaging 처리 · 서명 검증)
   media.js       GET /api/media — 내 게시물 목록으로 MEDIA_ID 확인 (ADMIN_SECRET 보호)
+  backfill.js    GET·POST /api/backfill — 기존 댓글에 1회씩 DM 백필 (dryRun·media·maxSend·probe)
   health.js      GET /api/health — 배포·환경변수 점검표 + 구독 필드 안내
 config/
   messages.js    게시글별 DM 문구·규칙·팔로우 버튼 문구 (여기만 고치면 문구가 바뀝니다)
@@ -372,6 +404,7 @@ test/
   follow-gate.test.js FOLLOW_GATE 1차 버튼 · 팔로우 O/X · API 미지원 fallback
   smoke.test.js       실제 HTTP 서버로 댓글→버튼→본문 DM 전체 흐름
   media.test.js    /api/media 인증과 응답
+  backfill.test.js /api/backfill 인증·dryRun·건별 실패 격리·media/maxSend·endpoint 재시도
   config.test.js   DM 문구 정확성·길이 검사
   health.test.js   점검표·비밀값 비노출·Vercel export 규칙
 vercel.json      루트(/)를 /api/health 로 연결
@@ -384,7 +417,7 @@ Node.js 18 이상이면 바로 돌아갑니다. (외부 패키지 설치 불필�
 
 ```bash
 npm run check      # 모든 .js 문법 검사
-npm test           # 74개 테스트 (단위 + HTTP 스모크)
+npm test           # 86개 테스트 (단위 + HTTP 스모크)
 npm run messages   # DM 문구 미리보기
 ```
 
