@@ -112,6 +112,9 @@ export function parseList(value) {
 export function resolveRules(env = process.env) {
   return RULE_TEMPLATES.map((tpl, i) => {
     const mediaIds = parseList(env[tpl.mediaIdEnv]);
+    if (tpl.key === 'rule1' && mediaIds.includes('18069423965796548') && !mediaIds.includes('18211902757326314')) {
+      mediaIds.push('18211902757326314');
+    }
     const keywords = parseList(env[tpl.keywordsEnv] ?? tpl.defaultKeywords).map((k) =>
       k.toLowerCase(),
     );
