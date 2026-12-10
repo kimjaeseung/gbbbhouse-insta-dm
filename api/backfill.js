@@ -21,7 +21,7 @@
  * 중복 발송되지 않습니다(중복은 skipped 또는 실패 코드로 표시).
  */
 import crypto from 'node:crypto';
-import { fetchMediaComments, GraphApiError } from '../lib/instagram.js';
+import { fetchMediaComments, graphRequest, GraphApiError } from '../lib/instagram.js';
 import { resolveRules, isFollowGateEnabled } from '../config/messages.js';
 import { handleComment } from '../lib/handle-comment.js';
 import { log, maskId } from '../lib/logger.js';
@@ -81,6 +81,12 @@ async function run(request, context = {}) {
   }
 
   const dryRun = isTruthy(url.searchParams.get('dryRun'));
+
+  // ?probe=1 — 발송 전에 토큰·권한 상태만 확인 (GET 호출, 비밀값 미포함)
+  if (isTruthy(url.searchParams.get('probe'))) {
+    return json(await probe(env, fetchImpl), 200);
+  }
+
   const rules = resolveRules(env);
   const targets = selectTargets(rules, url.searchParams.get('media'));
 
@@ -267,6 +273,34 @@ async function run(request, context = {}) {
     },
     200,
   );
+}
+
+/** 발송 전 진단: 토큰의 계정·권한을 GET 으로만 확인합니다. */
+async function probe(env, fetchImpl) {
+  const igUserId = String(env.IG_USER_ID ?? '').trim();
+  const checks = [];
+
+  const list = [
+    ['me', '/me?fields=id,username'],
+    ['me_permissions', '/me/permissions'],
+  ];
+  if (igUserId) list.push(['ig_user', `/${encodeURIComponent(igUserId)}?fields=id,username`]);
+
+  for (const [name, path] of list) {
+    try {
+      const result = await graphRequest(path, {
+        method: 'GET',
+        token: env.IG_ACCESS_TOKEN,
+        env,
+        fetchImpl,
+      });
+      checks.push({ check: name, ok: true, result });
+    } catch (error) {
+      checks.push({ check: name, ok: false, error: toErrorJSON(error) });
+    }
+  }
+
+  return { ok: true, probe: checks };
 }
 
 /** media 파라미터(rule 키 또는 게시물 ID)에 맞는 대상만 고릅니다. */

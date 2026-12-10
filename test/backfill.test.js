@@ -46,6 +46,55 @@ function commentPayload() {
   };
 }
 
+test('POST: /me/messages 가 code 100 이면 IG_USER_ID 로 한 번 더 보낸다', async () => {
+  const payload = commentPayload();
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const text = String(url);
+    calls.push(text);
+    const respond = (json, status = 200) => ({
+      ok: status < 400,
+      status,
+      async text() {
+        return JSON.stringify(json);
+      },
+    });
+    if (text.includes('/comments')) {
+      const mediaId = Object.keys(payload).find((id) => text.includes(id));
+      return respond({ data: mediaId === MEDIA_2 ? [] : payload[mediaId].data.slice(0, 1) });
+    }
+    if (text.includes('/me/messages')) {
+      return respond(
+        {
+          error: {
+            message:
+              "Unsupported post request. Object with ID 'me' does not exist, cannot be loaded due to missing permissions, or does not support this operation.",
+            type: 'GraphMethodException',
+            code: 100,
+          },
+        },
+        400,
+      );
+    }
+    if (text.includes(`/${MY_IG_ID}/messages`)) {
+      return respond({ message_id: 'mid-fallback' });
+    }
+    return respond({});
+  };
+
+  const body = await (
+    await POST(new Request(`${BASE_URL}?token=${ADMIN_SECRET}`, { method: 'POST' }), {
+      env: makeEnv(),
+      fetchImpl,
+    })
+  ).json();
+
+  assert.equal(body.totals.sent, 1);
+  assert.equal(body.totals.failed, 0);
+  assert.ok(calls.some((url) => url.includes('/me/messages')));
+  assert.ok(calls.some((url) => url.includes(`/${MY_IG_ID}/messages`)));
+});
+
 /**
  * Graph API 대역 — 댓글 조회(GET)와 DM 발송(POST /me/messages)을 구분합니다.
  * failedCommentIds 에 든 댓글의 발송만 실패시킵니다.
