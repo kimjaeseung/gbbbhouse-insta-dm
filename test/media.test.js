@@ -174,3 +174,52 @@ test('GET: IG_ACCESS_TOKEN 이 없으면 500', async () => {
   assert.equal(response.status, 500);
   assert.equal((await response.json()).error, 'IG_ACCESS_TOKEN_NOT_SET');
 });
+
+test('GET: IG_USER_ID 가 토큰과 맞지 않으면 /me 로 재시도한다', async () => {
+  const urls = [];
+  let call = 0;
+  const fetchImpl = async (url) => {
+    urls.push(String(url));
+    call += 1;
+    if (call === 1) {
+      return {
+        ok: false,
+        status: 400,
+        async text() {
+          return JSON.stringify({
+            error: { message: 'Invalid user id', type: 'OAuthException', code: 100 },
+          });
+        },
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({
+          data: [
+            {
+              id: MEDIA_1,
+              caption: 'AI 비서에게 용돈벌이를 맡겨봤습니다',
+              media_type: 'IMAGE',
+              permalink: 'https://www.instagram.com/p/AAA/',
+              timestamp: '2026-12-09T10:00:00+0000',
+            },
+          ],
+        });
+      },
+    };
+  };
+
+  const response = await GET(new Request(`${MEDIA_URL}?token=${ADMIN_SECRET}`), {
+    env: makeEnv(),
+    fetchImpl,
+  });
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.account_used, 'me');
+  assert.equal(body.items[0].matchedRule, 'rule1');
+  assert.match(urls[0], /\/17841400000000000\/media/);
+  assert.match(urls[1], /\/me\/media/);
+});

@@ -74,7 +74,8 @@
 
 ### 4-2. Instagram 제품 추가 — "Instagram 로그인" 방식
 1. 앱 대시보드 → **Add Product** → **Instagram** → **Set up**
-2. **API setup with Instagram business login** (Instagram 로그인 방식) 을 사용합니다.
+2. **Instagram 로그인(Instagram Login)** 방식 화면을 사용합니다.
+   대시보드 버전에 따라 **API setup with Instagram login** 또는 **API setup with Instagram business login** 으로 표시됩니다.
    - 이 프로젝트는 `graph.instagram.com` (Instagram 로그인 토큰) 기준입니다.
    - *Instagram API with Facebook Login* 방식이 아닙니다.
 
@@ -99,8 +100,12 @@
 `IG_USER_ID` 를 직접 확인하려면 브라우저에서:
 
 ```
-https://graph.instagram.com/v21.0/me?fields=user_id,username&access_token=<IG_ACCESS_TOKEN>
+https://graph.instagram.com/v21.0/me?fields=id,username&access_token=<IG_ACCESS_TOKEN>
 ```
+
+> `IG_USER_ID` 를 비워 두면 `/api/media` 가 `/me` 로 조회합니다.
+> 값이 토큰의 계정과 맞지 않아도 `/api/media` 는 자동으로 `/me` 로 한 번 더 시도합니다.
+> (응답의 `account_used` 가 `me` 면 이 경로로 조회된 것입니다)
 
 ---
 
@@ -148,6 +153,7 @@ https://graph.instagram.com/v21.0/me?fields=user_id,username&access_token=<IG_AC
 {
   "ok": true,
   "count": 12,
+  "account_used": "17841400000000000",
   "items": [
     {
       "id": "17912345678901234",
@@ -332,7 +338,7 @@ Node.js 18 이상이면 바로 돌아갑니다. (외부 패키지 설치 불필�
 
 ```bash
 npm run check      # 모든 .js 문법 검사
-npm test           # 43개 단위 테스트
+npm test           # 44개 단위 테스트
 npm run messages   # DM 문구 미리보기
 ```
 

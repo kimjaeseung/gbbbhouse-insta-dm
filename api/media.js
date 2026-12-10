@@ -63,7 +63,7 @@ export async function GET(request, context = {}) {
   const after = url.searchParams.get('after');
 
   try {
-    const { items, paging } = await fetchRecentMedia({ limit, after, env, fetchImpl });
+    const { items, paging, account } = await fetchRecentMedia({ limit, after, env, fetchImpl });
     const rules = resolveRules(env);
 
     const decorated = items.map((item) => {
@@ -84,6 +84,7 @@ export async function GET(request, context = {}) {
       {
         ok: true,
         count: decorated.length,
+        account_used: account,
         api_endpoint: resolveEndpoint('/me/media', env),
         rules: rules.map((rule) => ({
           key: rule.key,
