@@ -107,3 +107,42 @@ test('threads-backfill: 잘못된 토큰이면 401 반환', async () => {
   const res = await backfillGet(req, { env: makeEnv() });
   assert.equal(res.status, 401);
 });
+
+test('threads-backfill: v2 게시물(17954937498056366)은 v2 블로그 링크 답글을 보낸다', async () => {
+  const sentTexts = [];
+  const fetchImpl = async (url, init) => {
+    if (url.includes('/17954937498056366/replies')) {
+      return new Response(
+        JSON.stringify({
+          data: [{ id: 'r_v2', username: 'reader_1', text: 'v2 주세요' }],
+          paging: {},
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('/r_v2/replies')) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }
+    if (url.includes('/me/threads_publish')) {
+      return new Response(JSON.stringify({ id: 'pub_v2' }), { status: 200 });
+    }
+    if (url.includes('/me/threads')) {
+      const u = new URL(url);
+      sentTexts.push(u.searchParams.get('text') || '');
+      return new Response(JSON.stringify({ id: 'cre_v2' }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const req = new Request('https://example.com/api/threads-backfill?token=adm_test&media=17954937498056366', {
+    method: 'POST',
+  });
+  const res = await backfillPost(req, { env: makeEnv({ THREADS_MEDIA_ID: undefined }), fetchImpl });
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.totals.sent, 1);
+  assert.equal(sentTexts.length, 1);
+  assert.ok(sentTexts[0].includes('https://m.blog.naver.com/princesday/224512287770'));
+  assert.ok(sentTexts[0].includes('v2'));
+});

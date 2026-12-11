@@ -20,7 +20,7 @@ import {
 } from '../lib/threads.js';
 import { log, maskId } from '../lib/logger.js';
 
-const DEFAULT_THREADS_MEDIA_ID = '18112412135362348';
+const DEFAULT_THREADS_MEDIA_ID = '17954937498056366,18112412135362348';
 const DEFAULT_SELF_USERNAMES = ['gbbbhouse'];
 const DEFAULT_BUDGET_MS = 45_000;
 const MAX_BUDGET_MS = 55_000;
@@ -39,6 +39,19 @@ export const DEFAULT_THREADS_REPLY_TEXT = [
   '',
   '한번만 설정해두시면 정말 신세계를 맛보실꺼에요!!',
 ].join('\n');
+
+export const V2_THREADS_REPLY_TEXT = [
+  '새로 정리한 v2 버전 공유드려요! 아래 블로그 글에서 바로 확인하실 수 있습니다 👇🏻',
+  '',
+  'https://m.blog.naver.com/princesday/224512287770',
+  '',
+  '궁금한 점 있으시면 편하게 댓글 남겨주세요 ㅎㅎ',
+].join('\n');
+
+export const DEFAULT_THREADS_REPLY_BY_MEDIA = {
+  '18112412135362348': DEFAULT_THREADS_REPLY_TEXT,
+  '17954937498056366': V2_THREADS_REPLY_TEXT,
+};
 
 export async function GET(request, context = {}) {
   return run(request, context);
@@ -98,7 +111,7 @@ async function run(request, context = {}) {
   ];
   const selfSet = new Set(selfUsernames);
 
-  const replyText = String(env.THREADS_REPLY_TEXT || DEFAULT_THREADS_REPLY_TEXT).trim();
+  const defaultReplyText = String(env.THREADS_REPLY_TEXT || DEFAULT_THREADS_REPLY_TEXT).trim();
   const maxSend = toPositiveInt(url.searchParams.get('maxSend'), 0);
   const budgetMs = Math.min(
     Math.max(toPositiveInt(url.searchParams.get('budget'), DEFAULT_BUDGET_MS), 1000),
@@ -111,6 +124,7 @@ async function run(request, context = {}) {
 
   for (const mediaId of mediaIds) {
     totals.media += 1;
+    const replyText = DEFAULT_THREADS_REPLY_BY_MEDIA[mediaId] ?? defaultReplyText;
     let after = undefined;
     let page = 0;
 
@@ -187,7 +201,7 @@ async function run(request, context = {}) {
       for (const { item, replyId, username, alreadyReplied } of checked) {
         if (alreadyReplied) {
           totals.skipped += 1;
-          results.push({ replyId, username, status: 'skipped', reason: 'already_replied' });
+          results.push({ mediaId, replyId, username, status: 'skipped', reason: 'already_replied' });
           continue;
         }
 
@@ -199,6 +213,7 @@ async function run(request, context = {}) {
         if (dryRun) {
           totals.sent += 1;
           results.push({
+            mediaId,
             replyId,
             username,
             text: String(item?.text ?? '').slice(0, 40),
@@ -216,6 +231,7 @@ async function run(request, context = {}) {
           });
           totals.sent += 1;
           results.push({
+            mediaId,
             replyId,
             username,
             status: 'sent',
@@ -225,7 +241,7 @@ async function run(request, context = {}) {
           totals.failed += 1;
           const apiError =
             error instanceof ThreadsApiError ? error.toJSON() : { message: String(error?.message ?? error) };
-          results.push({ replyId, username, status: 'error', error: apiError });
+          results.push({ mediaId, replyId, username, status: 'error', error: apiError });
           log('error', 'threads_reply_failed', { replyId: maskId(replyId), error: apiError });
         }
       }
@@ -235,11 +251,16 @@ async function run(request, context = {}) {
     }
   }
 
+  const prioritizedResults = [
+    ...results.filter((r) => r.status !== 'skipped'),
+    ...results.filter((r) => r.status === 'skipped'),
+  ];
+
   return json({
     ok: true,
     dryRun,
     totals,
-    results: results.slice(0, 100),
+    results: prioritizedResults.slice(0, 100),
   });
 }
 
