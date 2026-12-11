@@ -77,10 +77,11 @@ test('parseList: 공백·빈 값을 정리한다', () => {
 
 test('resolveRules: MEDIA_ID 가 비면 매칭 대상에서 빠지고, 키워드가 비면 전체 발송', () => {
   const rules = resolveRules({ MEDIA_ID_1: '111', MEDIA_ID_2: '' });
-  assert.equal(rules.length, 2);
+  assert.equal(rules.length, 3);
   assert.deepEqual(rules[0].mediaIds, ['111']);
   assert.equal(rules[0].matchAllComments, true);
   assert.deepEqual(rules[1].mediaIds, []);
+  assert.deepEqual(rules[2].mediaIds, []);
 });
 
 test('resolveRules: 대소문자 섞인 키워드도 소문자로 정규화한다', () => {

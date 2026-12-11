@@ -51,6 +51,17 @@ const RULE2_MESSAGE = [
 ].join('\n');
 
 /* ------------------------------------------------------------------ *
+ * 3) "AI 비서 앱테크 V2" 캐러셀
+ * ------------------------------------------------------------------ */
+const RULE3_MESSAGE = [
+  '새로 정리한 v2 버전 공유드려요! 아래 블로그 글에서 바로 확인하실 수 있습니다 👇🏻',
+  '',
+  'https://m.blog.naver.com/princesday/224512287770',
+  '',
+  '궁금한 점 있으시면 편하게 댓글 남겨주세요 ㅎㅎ',
+].join('\n');
+
+/* ------------------------------------------------------------------ *
  * 팔로우 확인(FOLLOW_GATE) 문구 — 버튼 DM
  *
  * - 댓글 → 1차 DM: "팔로우 후 버튼을 눌러 주세요" + [✅ 팔로우 했어요!] 버튼
@@ -91,6 +102,15 @@ export const RULE_TEMPLATES = [
     message: RULE2_MESSAGE,
     autoCommentReply: '댓글 남겨주셔서 감사합니다! 안내 링크는 DM으로 보내드렸어요 😊',
   },
+  {
+    key: 'rule3',
+    name: 'AI 비서 앱테크 V2 업데이트 (블로그 링크)',
+    mediaIdEnv: 'MEDIA_ID_3',
+    keywordsEnv: 'TRIGGER_KEYWORDS_3',
+    defaultKeywords: '',
+    message: RULE3_MESSAGE,
+    autoCommentReply: '댓글 남겨주셔서 감사합니다! DM으로 보내드렸으니 팔로우 후 버튼을 눌러 주세요 😊',
+  },
 ];
 
 /* ------------------------------------------------------------------ *
@@ -114,6 +134,9 @@ export function resolveRules(env = process.env) {
     const mediaIds = parseList(env[tpl.mediaIdEnv]);
     if (tpl.key === 'rule1' && mediaIds.includes('18069423965796548') && !mediaIds.includes('18211902757326314')) {
       mediaIds.push('18211902757326314');
+    }
+    if (tpl.key === 'rule3' && parseList(env.MEDIA_ID_1).includes('18069423965796548') && !mediaIds.includes('18008900868040256')) {
+      mediaIds.push('18008900868040256');
     }
     const keywords = parseList(env[tpl.keywordsEnv] ?? tpl.defaultKeywords).map((k) =>
       k.toLowerCase(),
